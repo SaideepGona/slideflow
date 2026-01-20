@@ -55,39 +55,51 @@ def calculate_bootstrap_ci(data, metric_func, n_iterations=1000, confidence=0.95
     return mean, ci
 
 
+def find_internal_cv_predictions(model_dir, cur_label):
+    """
+    Find internal CV predictions file (from train_mil validation).
+
+    The train_mil function saves results in a subdirectory like:
+    - {model_dir}/00000-{cur_label}/predictions.parquet
+    - {model_dir}/00001-{cur_label}/predictions.parquet (if 00000 already existed)
+
+    This function searches for the pattern *-{cur_label}/predictions.parquet
+    and excludes any attention_mil subdirectories.
+    """
+    # Search for pattern: {model_dir}/*-{cur_label}/predictions.parquet
+    pattern = os.path.join(model_dir, f"*-{cur_label}", "predictions.parquet")
+    matches = glob.glob(pattern)
+
+    if matches:
+        # Return the first match (should typically only be one)
+        return matches[0]
+
+    return None
+
+
 def find_external_test_predictions(model_dir, cur_label):
     """
-    Find external test predictions file.
+    Find external test predictions file (from evaluate_mil).
 
     The evaluate_mil function saves results in a new subdirectory like:
-    - {model_dir}/00000-{cur_label}/00000-attention_mil/predictions.parquet (if outdir=trained_model_path)
-    - {model_dir}/00001-attention_mil/predictions.parquet (if outdir=model_dir)
+    - {model_dir}/*-{cur_label}/*-attention_mil/predictions.parquet (nested in trained model dir)
+    - {model_dir}/*-attention_mil/predictions.parquet (sibling to trained model dir)
 
-    This function searches for the external test predictions in both locations.
+    This function searches for predictions in attention_mil directories.
     """
-    trained_model_subdir = os.path.join(model_dir, f"00000-{cur_label}")
-
     # Option 1: Eval results nested inside trained model directory
-    nested_pattern = os.path.join(trained_model_subdir, "*-attention_mil", "predictions.parquet")
+    # Pattern: {model_dir}/*-{cur_label}/*-attention_mil/predictions.parquet
+    nested_pattern = os.path.join(model_dir, f"*-{cur_label}", "*-attention_mil", "predictions.parquet")
     nested_matches = glob.glob(nested_pattern)
     if nested_matches:
         return nested_matches[0]
 
     # Option 2: Eval results as sibling to trained model directory
+    # Pattern: {model_dir}/*-attention_mil/predictions.parquet
     sibling_pattern = os.path.join(model_dir, "*-attention_mil", "predictions.parquet")
     sibling_matches = glob.glob(sibling_pattern)
     if sibling_matches:
-        # Return the one that's not the training predictions
-        for match in sibling_matches:
-            return match
-
-    # Option 3: Generic search for any eval predictions in model_dir
-    # Look for predictions.parquet files that are NOT in the training directory
-    all_predictions = glob.glob(os.path.join(model_dir, "**", "predictions.parquet"), recursive=True)
-    internal_cv_path = os.path.join(trained_model_subdir, "predictions.parquet")
-    for pred_path in all_predictions:
-        if pred_path != internal_cv_path:
-            return pred_path
+        return sibling_matches[0]
 
     return None
 
@@ -117,13 +129,13 @@ for outcome in outcomes:
                 model_dir = os.path.join(project_dir, "mil_models", cur_label)
 
                 # Internal CV predictions (from train_mil validation)
-                internal_cv_file = os.path.join(model_dir, f"00000-{cur_label}", "predictions.parquet")
-                if os.path.exists(internal_cv_file):
+                internal_cv_file = find_internal_cv_predictions(model_dir, cur_label)
+                if internal_cv_file and os.path.exists(internal_cv_file):
                     data = pd.read_parquet(internal_cv_file)
                     aggregated_internal_cv = pd.concat([aggregated_internal_cv, data])
                     internal_cv_count += 1
                 else:
-                    print(f"Internal CV file does not exist: {internal_cv_file}")
+                    print(f"Internal CV file not found for: {cur_label}")
 
                 # External test predictions (from evaluate_mil)
                 external_test_file = find_external_test_predictions(model_dir, cur_label)
